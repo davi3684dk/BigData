@@ -1,0 +1,67 @@
+# Every night: compare yesterday's predictions with actual orders.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: evaluate-predictions-nightly}
+spec:
+  schedule: "0 2 * * *" # cluster time
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+          spec:
+            containers:
+            - args: [/bin/sh, -c, 'exec spark-submit --master "$SPARK_MASTER_URL" --conf spark.driver.host=$POD_IP --conf spark.driver.bindAddress=0.0.0.0 --conf spark.driver.port=29000 --conf spark.blockManager.port=29001 --conf spark.cores.max=1 --conf spark.executor.cores=1 --driver-memory 768m --conf spark.executor.memory=1g --conf spark.jars.ivy=/tmp/.ivy2 --conf spark.sql.shuffle.partitions=4 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.2,org.apache.spark:spark-avro_2.12:3.5.2 /opt/app/evaluate_predictions.py']
+              env:
+              - name: POD_IP
+                valueFrom:
+                  fieldRef: {fieldPath: status.podIP}
+              envFrom:
+              - configMapRef: {name: spark-integration}
+              image: ${IMAGE}
+              name: driver
+              resources:
+                limits: {cpu: '1', memory: 2Gi}
+                requests: {cpu: 250m, memory: 512Mi}
+              volumeMounts:
+              - {mountPath: /opt/app, name: app}
+            restartPolicy: Never
+            volumes:
+            - configMap: {name: spark-app}
+              name: app
+---
+# Every Sunday: retrain on everything in HDFS. the new model is promoted only if better.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: retrain-weekly}
+spec:
+  schedule: "0 3 * * 0" # cluster time
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+          spec:
+            containers:
+            - args: [/bin/sh, -c, 'PY=${PYSPARK_PYTHON:-python3}; $PY -m pip show numpy >/dev/null 2>&1 || $PY -m pip install -q --no-cache-dir --disable-pip-version-check --target /tmp/pylibs numpy; export PYTHONPATH=/tmp/pylibs:$PYTHONPATH; exec spark-submit --master "$SPARK_MASTER_URL" --conf spark.driver.host=$POD_IP --conf spark.driver.bindAddress=0.0.0.0 --conf spark.driver.port=29000 --conf spark.blockManager.port=29001 --conf spark.cores.max=1 --conf spark.executor.cores=1 --driver-memory 768m --conf spark.executor.memory=1g --conf spark.jars.ivy=/tmp/.ivy2 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.2,org.apache.spark:spark-avro_2.12:3.5.2 /opt/app/train_model.py']
+              env:
+              - name: POD_IP
+                valueFrom:
+                  fieldRef: {fieldPath: status.podIP}
+              envFrom:
+              - configMapRef: {name: spark-integration}
+              image: ${IMAGE}
+              name: driver
+              resources:
+                limits: {cpu: '1', memory: 2Gi}
+                requests: {cpu: 250m, memory: 512Mi}
+              volumeMounts:
+              - {mountPath: /opt/app, name: app}
+            restartPolicy: Never
+            volumes:
+            - configMap: {name: spark-app}
+              name: app

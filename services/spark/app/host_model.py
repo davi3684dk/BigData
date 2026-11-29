@@ -128,7 +128,7 @@ while holder.model is None: # don't consume weather until there is a model to sc
 # Trigger: new weather forecast on Kafka -> predictions
 in_schema = open(f"{SCHEMAS}/weather_forecast.avsc").read()
 out_schema = open(f"{SCHEMAS}/prediction.avsc").read()
-raw = (spark.readStream.format("kafka").option("kafka.bootstrap.servers", BOOTSTRAP)
+raw = (spark.readStream.format("kafka").option("failOnDataLoss", "false").option("kafka.bootstrap.servers", BOOTSTRAP)
        .option("subscribePattern", IN_PATTERN).option("startingOffsets", "latest").load())
 payload = F.expr("substring(value, 6, length(value) - 5)") if FRAMED else F.col("value")  # strip Confluent framing
 forecast = (
