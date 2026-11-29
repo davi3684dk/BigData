@@ -13,6 +13,8 @@ helm install postgresql oci://registry-1.docker.io/bitnamicharts/postgresql \
 
  The PostgreSQL database is exposed on port 5432, and Sqoop is connected by using the ```--connect <endpoint>``` argument in commands. Endpoint is ```"jdbc:postgresql://postgresql:5432/<db_name>```.
 
+Login to PostgreSQL using 
+```PGPASSWORD=pwd1234 psql -U root -d bigdata```
 
 ## Deploy the Sqoop manifest using
 ```kubectl apply -f sqoop.yaml```

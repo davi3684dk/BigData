@@ -1,0 +1,50 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sqoop-sync
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: sqoop
+              image: dvoros/sqoop:latest
+              envFrom:
+                - configMapRef:
+                    name: sqoop-config
+              command: ["bash", "-c"]
+              args:
+                - >
+                  curl -L -o /usr/local/sqoop/lib/postgresql-42.2.24.jar
+                  https://jdbc.postgresql.org/download/postgresql-42.2.24.jar &&
+                  bash /scripts/sync.sh
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                - name: pgpw
+                  mountPath: /secrets
+                  readOnly: true
+                - name: sqoop-config-volume
+                  mountPath: /usr/local/hadoop/etc/hadoop/core-site.xml
+                  subPath: core-site.xml
+          volumes:
+            - name: scripts
+              configMap:
+                name: sqoop-sync-script
+            - name: pgpw
+              secret:
+                secretName: sqoop-pg
+                defaultMode: 0400
+            - name: sqoop-config-volume
+              configMap:
+                name: sqoop-config
+                items:
+                  - key: core-site.xml
+                    path: core-site.xml
