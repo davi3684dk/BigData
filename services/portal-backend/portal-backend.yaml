@@ -12,13 +12,27 @@ spec:
       labels:
         app: portal-backend
     spec:
+      securityContext:
+        fsGroup: 1001
       containers:
         - name: portal-backend
-          image: docker.io/magnusthomsen/portal-backend:f139e2b5de13
-          imagePullPolicy: IfNotPresent
+          image: docker.io/bitnamilegacy/spark:3.5.2-debian-12-r1
+          imagePullPolicy: Never
+          command: ["/bin/sh", "-c"]
+          args:
+            - >-
+              python3 -m pip install --no-cache-dir --disable-pip-version-check
+              --target /tmp/python-packages -r /portal-backend/requirements.txt &&
+              PYTHONPATH=/tmp/python-packages exec python3 /portal-backend/app.py
           ports:
             - containerPort: 8080
           env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: PIP_DISABLE_PIP_VERSION_CHECK
+              value: "1"
             - name: WEATHER_FORECAST_TOPIC
               valueFrom:
                 configMapKeyRef:
@@ -40,17 +54,25 @@ spec:
             - name: PGHOST
               value: postgresql
             - name: PGDATABASE
-              value: employees
+              value: bigdata
             - name: PGUSER
-              value: root
+              valueFrom:
+                secretKeyRef:
+                  name: portal-postgresql-credentials
+                  key: username
             - name: PGPASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: postgresql
+                  name: portal-postgresql-credentials
                   key: password
             - name: KAFKA_BOOTSTRAP_SERVERS
               value: kafka:9092
           volumeMounts:
+            - name: app
+              mountPath: /portal-backend
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
             - name: schemas
               mountPath: /opt/schemas
               readOnly: true
@@ -62,9 +84,41 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
             capabilities:
               drop: ["ALL"]
       volumes:
+        - name: app
+          configMap:
+            name: portal-backend-files
+            items:
+              - key: app.py
+                path: app.py
+              - key: requirements.txt
+                path: requirements.txt
+              - key: dashboard.css
+                path: static/dashboard.css
+              - key: dashboard.js
+                path: static/dashboard.js
+              - key: format.js
+                path: static/format.js
+              - key: index.html
+                path: static/index.html
+              - key: polling.js
+                path: static/polling.js
+              - key: daily-history.js
+                path: static/components/daily-history.js
+              - key: live-overview.js
+                path: static/components/live-overview.js
+              - key: weekly-outlook.js
+                path: static/components/weekly-outlook.js
+              - key: vue-LICENSE.txt
+                path: static/vendor/vue-LICENSE.txt
+              - key: vue.esm-browser.prod.js
+                path: static/vendor/vue.esm-browser.prod.js
+        - name: tmp
+          emptyDir: {}
         - name: schemas
           configMap:
             name: spark-schemas

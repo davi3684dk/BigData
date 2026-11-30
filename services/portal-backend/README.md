@@ -2,19 +2,57 @@
 
 One Flask process serves the dashboard and its JSON API on port 8080. A background Kafka consumer keeps the last received current-weather record and order prediction in memory. PostgreSQL supplies history on request.
 
-## Run with Kafka in Kubernetes
+## Deploy with Kafka in Kubernetes
 
-Build from this directory and make the image available to the cluster nodes.
+No Docker build, image push, or Docker Hub pull is needed. The Deployment uses
+the Spark image already cached on the cluster node, with image pulls disabled.
+The deploy script publishes the Python source, requirements, and dashboard
+assets as a ConfigMap. Dependencies are installed into a temporary pod
+directory at startup, so the pod needs network access to the Python package
+index.
 
 ```powershell
-docker build -t portal-backend:local .
-kubectl apply -f portal-backend.yaml
-kubectl rollout status deployment/portal-backend
-kubectl port-forward svc/portal-backend 8080:8080
+.\deploy.ps1
+kubectl port-forward -n bd-gr-06 svc/portal-backend 8080:8080
 ```
 
-Deploy in the namespace containing the PostgreSQL and Kafka services. The manifest uses the Sqoop Helm database settings and reads the password from Secret `postgresql`. For a different database, psycopg accepts `DATABASE_URL` or the standard `PG*` variables.
+On Linux or WSL with `kubectl` available in `PATH`, use the Bash script:
 
+```bash
+bash deploy.sh
+kubectl port-forward -n bd-gr-06 svc/portal-backend 8080:8080
+```
+
+The script updates the ConfigMap, applies the Deployment and Service, and
+restarts the pod so it reads the latest files. It defaults to namespace
+`bd-gr-06`; set `NAMESPACE` to deploy alongside PostgreSQL and Kafka in another
+namespace. The Spark image must already be cached on whichever node the pod is
+scheduled to; `imagePullPolicy: Never` intentionally prevents registry pulls.
+
+The database host and name default to `postgresql` and `bigdata`. The
+username and password are read from Kubernetes Secret
+`portal-postgresql-credentials` (keys `username` and `password`). Create or
+update the Secret in the deployment namespace before deploying. This PowerShell
+example prompts for the credentials instead of putting the password in the
+command history or repository:
+
+```powershell
+$namespace = 'bd-gr-06'
+$dbUsername = Read-Host 'PostgreSQL username'
+$dbPassword = Read-Host 'PostgreSQL password' -AsSecureString
+$plainPassword = [System.Net.NetworkCredential]::new('', $dbPassword).Password
+try {
+    kubectl create secret generic portal-postgresql-credentials `
+        --namespace $namespace `
+        --from-literal=username=$dbUsername `
+        --from-literal=password=$plainPassword `
+        --dry-run=client -o yaml |
+        kubectl apply --namespace $namespace -f -
+}
+finally {
+    Remove-Variable dbUsername, dbPassword, plainPassword -ErrorAction SilentlyContinue
+}
+```
 ## Endpoints
 
 | Request | Response |
