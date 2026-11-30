@@ -1,5 +1,13 @@
 import { money, units } from "../format.js";
 
+const weekdayFormatter = new Intl.DateTimeFormat("en-GB", { weekday: "long" });
+const dateFormatter = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+
+function localDate(date) {
+  const [year, month, day] = date.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
 export default {
   props: ["live"],
   data: () => ({ preferredRestaurant: "" }),
@@ -24,6 +32,9 @@ export default {
   },
   methods: {
     money, units,
+    celsius(value) { return units(value, " \u00B0C"); },
+    weekday: date => weekdayFormatter.format(localDate(date)),
+    shortDate: date => dateFormatter.format(localDate(date)),
     total(field) {
       if (this.days.length !== 7 || this.days.some(day => day.prediction?.[field] == null)) return null;
       return this.days.reduce((sum, day) => sum + day.prediction[field], 0);
@@ -49,19 +60,17 @@ export default {
         <article class="forecast"><h3>Weekly revenue</h3><p class="metric">{{ money(total("predicted_revenue")) }}</p></article>
       </div>
       <p class="coverage" role="status"><template v-if="days.length">Latest sales predictions available for {{ scoredDays }} of {{ days.length }} forecast days.</template></p>
-      <div class="table-wrap">
-        <table aria-label="Daily weather and sales forecast">
-          <thead><tr><th scope="col">Forecast day</th><th scope="col">Mean temperature</th><th scope="col">Rain</th><th scope="col">Orders</th><th scope="col">Revenue</th></tr></thead>
-          <tbody>
-            <tr v-for="day in days" :key="day.date">
-              <th scope="row">{{ day.date }}</th>
-              <td>{{ units(day.weather.mean_temp, " °C") }}</td>
-              <td>{{ units(day.weather.precipitation, " mm") }}</td>
-              <td>{{ units(day.prediction?.predicted_orders) }}</td>
-              <td>{{ money(day.prediction?.predicted_revenue) }}</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="outlook-days" aria-label="Daily weather and sales forecast">
+        <article class="outlook-day" v-for="day in days" :key="day.date">
+          <h3>{{ weekday(day.date) }}</h3>
+          <p class="outlook-date">{{ shortDate(day.date) }}</p>
+          <p class="outlook-temperature">{{ celsius(day.weather.mean_temp) }}</p>
+          <p class="outlook-rain">{{ units(day.weather.precipitation, " mm") }} rain</p>
+          <dl class="outlook-sales">
+            <div><dt>Orders</dt><dd>{{ units(day.prediction?.predicted_orders) }}</dd></div>
+            <div><dt>Revenue</dt><dd>{{ money(day.prediction?.predicted_revenue) }}</dd></div>
+          </dl>
+        </article>
       </div>
     </section>`,
 };

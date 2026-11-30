@@ -25,6 +25,7 @@ export default {
   },
   methods: {
     units,
+    celsius(value) { return units(value, " \u00B0C"); },
     errorPercent(row) {
       if (!row.actual_orders || row.difference == null) return "—";
       return units(100 * Math.abs(row.difference) / row.actual_orders, "%");
@@ -37,7 +38,7 @@ export default {
         <label>Order date<input type="date" v-model="day" required></label>
       </div>
       <p v-if="history" class="observations">{{ history.weather
-        ? "Daily mean temperature  " + units(history.weather.mean_temp, " °C")
+        ? "Daily mean temperature  " + celsius(history.weather.mean_temp)
         : "No weather observation for this date." }}</p>
       <div class="table-wrap">
         <table aria-label="Daily order comparison">

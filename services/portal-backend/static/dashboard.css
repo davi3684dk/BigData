@@ -18,6 +18,22 @@ article { padding: 1.5rem; border-radius: 12px; }
 .weather { background: #dcedef; }
 .forecast { background: #e2ebdb; }
 .metric { margin: .7rem 0 .45rem; color: #153839; font-size: 2.25rem; font-weight: 650; letter-spacing: -.05em; }
+.live-date { margin-top: .35rem; font-size: .9rem; }
+.weather-details { display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
+.weather-details p { font-size: .9rem; }
+.secondary-metric { margin-top: .4rem; }
+.secondary-metric strong { color: #153839; font-size: 1.1rem; }
+.prediction-weather { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid #cbd9c6; font-size: .9rem; }
+.outlook-days { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: .65rem; }
+.outlook-day { min-width: 0; padding: 1rem .75rem; background: #f3f6f1; border: 1px solid #dfe7dc; }
+.outlook-day h3 { color: #244c42; }
+.outlook-date { margin-top: .2rem; font-size: .8rem; }
+.outlook-temperature { margin-top: 1rem; color: #153839; font-size: 1.65rem; font-weight: 650; letter-spacing: -.04em; }
+.outlook-rain { margin-top: .1rem; font-size: .8rem; }
+.outlook-sales { margin-top: 1rem; padding-top: .7rem; border-top: 1px solid #d7e1d3; font-size: .85rem; }
+.outlook-sales div { display: flex; justify-content: space-between; gap: .35rem; margin-top: .3rem; }
+.outlook-sales dt { color: #495f60; }
+.outlook-sales dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .history { margin-top: 2rem; padding: clamp(1rem, 3vw, 2rem); background: white; border: 1px solid #d6dfdb; border-radius: 12px; }
 .history .heading p { margin-top: .35rem; }
 label { display: grid; gap: .25rem; font-weight: 550; }
@@ -35,4 +51,5 @@ thead { background: #f1f5f3; font-size: .875rem; }
 .bar i { display: block; height: 100%; background: #286d70; }
 .bar.predicted i { background: #79945e; }
 #history-status:not(:empty) { padding-top: 1rem; }
-@media (max-width: 640px) { .cards { grid-template-columns: 1fr; } main { padding-top: 1.5rem; } th,td { padding: .75rem .4rem; } }
+@media (max-width: 960px) { .outlook-days { grid-template-columns: repeat(4, minmax(0,1fr)); } }
+@media (max-width: 640px) { .cards { grid-template-columns: 1fr; } .outlook-days { grid-template-columns: repeat(2, minmax(0,1fr)); } main { padding-top: 1.5rem; } th,td { padding: .75rem .4rem; } }
