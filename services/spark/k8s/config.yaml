@@ -12,6 +12,7 @@ data:
   ORDERS_LIVE_PATH: "/topics/restaurant-orders/source=restaurant-*" # HDFS path: live orders landed from Kafka (empty = none). Needed for retraining on live data AND for the accuracy check
   WEATHER_HISTORICAL_PATH: "/historic/weather" # HDFS path: emmanuelfwerr london_weather.csv
   WEATHER_LIVE_PATH: "/live/weather-forecast-*" # HDFS path: live forecasts landed from Kafka 
+  HOLIDAYS_PATH: "/features/holidays" # HDFS path: one subfolder per area.
   PREDICTIONS_LOG: "/predictions" # HDFS dir where host_model logs every prediction (for accuracy checks)
   TEST_FRACTION: "0.2" # training: newest 20% of days are the test period
   WEATHER_TOPIC_PATTERN: "weather-predictions-.*" # Kafka topics with live forecasts

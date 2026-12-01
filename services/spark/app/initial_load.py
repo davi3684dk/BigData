@@ -1,28 +1,21 @@
-"""Initial load: CSVs on HDFS (/landing) -> Avro on HDFS, for orders and weather.
+"""
+Initial load of CSVs on HDFS -> Avro on HDFS.
 
-Every dataset goes through the same pipeline:
-    read CSV -> (optional) transform -> write Avro (1 file, snappy) -> read back and compare row counts
+Only the files which are listed in the initial-load.yaml env are ingested:
+    ORDER_FILES - The restaurant orders
+    WEATHER_FILE - The file for the weather.
 
-A dataset is a row in the registry below: where the CSV is, where the Avro goes,
-and optionally an explicit schema and/or a transform. To add a dataset, add a row.
+Output paths come from the spark-integration ConfigMap.
 
-Input (uploaded by upload_to_hdfs.sh):
-  /landing/orders/<restaurant>-orders.csv
-  /landing/weather/<WEATHER_FILE>
 
-Config (from the spark-integration ConfigMap):
-  HDFS_URL, ORDERS_PATH (e.g. /historic/orders/restaurant-*), WEATHER_HISTORICAL_PATH (e.g. /historic/weather)
-Optional env:
-  RESTAURANTS  default "restaurant-1,restaurant-2"
-  LANDING      default /landing
-  WEATHER_FILE default london_79_20_weather_data.csv (file name inside /landing/weather)
-  ONLY         comma separated name prefixes to run a subset, e.g. "weather" or "restaurant-1"
+Every file goes through the same pipeline:
+    Read CSV -> parse date -> write Avro -> Compare row counts.
 """
 
 import os
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -34,35 +27,10 @@ from pyspark.sql.types import (
     StructType,
 )
 
-HDFS = os.environ["HDFS_URL"]
-LANDING = HDFS + os.environ.get("LANDING", "/landing")
-RESTAURANTS = os.environ.get("RESTAURANTS", "restaurant-1,restaurant-2").split(",")
-ONLY = [s for s in os.environ.get("ONLY", "").split(",") if s]
-
-
-def config_path(key):
-    value = os.environ.get(key, "").strip()
-    if not value:
-        raise SystemExit(f"{key} is not set in the spark-integration ConfigMap")
-    return value
-
-
-# ---------------------------------------------------------------- dataset registry
-@dataclass
-class Dataset:
-    name: str  # label in the logs, also used by ONLY
-    src: str  # CSV path inside LANDING
-    dst: str  # HDFS output dir (without hdfs://host)
-    schema: StructType | None = None  # None = infer types + sanitise column names
-    transform: Callable[[DataFrame], DataFrame] | None = None
-
-
-# --- orders: explicit schema. The CSV header is skipped and replaced by these names
-#     (Avro field names cannot contain spaces). Verify the column ORDER against the CSVs.
 ORDERS_SCHEMA = StructType(
     [
         StructField("order_number", IntegerType(), False),
-        StructField("order_date_raw", StringType(), False),  # "03/08/2019 20:25"
+        StructField("order_date_raw", StringType(), False),
         StructField("item_name", StringType(), True),
         StructField("quantity", IntegerType(), True),
         StructField("product_price", DoubleType(), True),
@@ -84,8 +52,6 @@ def parse_order_date(df):
     return df
 
 
-# --- weather: one dataset, daily values. Header is skipped, names applied by position.
-WEATHER_FILE = os.environ.get("WEATHER_FILE", "london_weather.csv")
 WEATHER_SCHEMA = StructType(
     [
         StructField("date_raw", StringType(), False),  # "19790101"
@@ -114,56 +80,108 @@ def parse_weather_date(df):
         )
     return df.select("date", *[c for c in df.columns if c != "date"])
 
-
-orders_base = os.path.dirname(config_path("ORDERS_PATH"))  # /historic/orders
-
-DATASETS = [
-    Dataset(
-        f"{r}/orders",
-        f"orders/{r}-orders.csv",
-        f"{orders_base}/{r}",
-        ORDERS_SCHEMA,
-        parse_order_date,
-    )
-    for r in RESTAURANTS
-]
-DATASETS.append(
-    Dataset(
-        "weather",
-        f"weather/{WEATHER_FILE}",
-        config_path("WEATHER_HISTORICAL_PATH"),
-        WEATHER_SCHEMA,
-        parse_weather_date,
-    )
+HOLIDAYS_SCHEMA = StructType(
+    [
+        StructField("date_raw", StringType(), False),
+        StructField("name", StringType(), True),
+    ]
 )
 
 
+def holiday_transform(area):
+    def transform(df):
+        df = df.withColumn("date", F.to_date("date_raw", "yyyy-MM-dd"))
+        if df.filter(F.col("date").isNull()).count():
+            raise ValueError("unparseable holiday dates")
+        return df.select(F.lit(area).alias("holiday_area"), "date", "name")
+
+    return transform
+
+@dataclass
+class Dataset:
+    name: str  # label in the logs
+    src: str  # CSV path on HDFS (without hdfs://host)
+    dst: str  # output dir on HDFS (without hdfs://host)
+    schema: StructType
+    transform: Callable[[DataFrame], DataFrame]
+
+
+def required_env(key):
+    value = os.environ.get(key, "").strip()
+    if not value:
+        raise SystemExit(f"{key} is not set")
+    return value
+
+
+def orders_datasets():
+    entries = os.environ.get("ORDERS_FILES", "").split()
+    if not entries:
+        return []
+    base, pattern = os.path.split(required_env("ORDERS_PATH"))
+    datasets = {}
+    for entry in entries:
+        restaurant, _, src = entry.partition("=")
+        if not restaurant or not src.startswith("/"):
+            raise SystemExit(
+                f"ORDERS_FILES: expected <restaurant>=/path.csv, got '{entry}'"
+            )
+        # other jobs read ORDERS_PATH, so the output folder has to match it
+        if "/" in restaurant or not fnmatchcase(restaurant, pattern):
+            raise SystemExit(
+                f"ORDERS_FILES: '{restaurant}' does not match '{pattern}' in ORDERS_PATH"
+            )
+        # two entries with one name would overwrite each other
+        if restaurant in datasets:
+            raise SystemExit(f"ORDERS_FILES: '{restaurant}' is listed twice")
+        datasets[restaurant] = Dataset(
+            f"{restaurant}/orders",
+            src,
+            f"{base}/{restaurant}",
+            ORDERS_SCHEMA,
+            parse_order_date,
+        )
+    return list(datasets.values())
+
+
+def weather_datasets():
+    src = os.environ.get("WEATHER_FILE", "").strip()
+    if not src:
+        return []
+    if not src.startswith("/"):
+        raise SystemExit(f"WEATHER_FILE: expected a full path, got '{src}'")
+    dst = required_env("WEATHER_HISTORICAL_PATH")
+    return [Dataset("weather", src, dst, WEATHER_SCHEMA, parse_weather_date)]
+
+def holidays_datasets():
+    entries = os.environ.get("HOLIDAYS_FILES", "").split()
+    if not entries:
+        return []
+    base = required_env("HOLIDAYS_PATH").rstrip("/")
+    datasets = {}
+    for entry in entries:
+        area, _, src = entry.partition("=")
+        if not area or "/" in area or not src.startswith("/"):
+            raise SystemExit(f"HOLIDAYS_FILES: expected <area>=/path.csv, got '{entry}'")
+        if area in datasets:
+            raise SystemExit(f"HOLIDAYS_FILES: '{area}' is listed twice")
+        datasets[area] = Dataset(
+            f"holidays/{area}", src, f"{base}/{area}", HOLIDAYS_SCHEMA, holiday_transform(area)
+        )
+    return list(datasets.values())
+
+
 # ---------------------------------------------------------------- shared pipeline
-spark = SparkSession.builder.appName("initial-load").getOrCreate()
-
-
-def avro_safe(name):
-    """Avro field names must match [A-Za-z_][A-Za-z0-9_]*"""
-    n = re.sub(r"[^0-9a-zA-Z_]+", "_", name.strip()).strip("_").lower()
-    return n if n and not n[0].isdigit() else "_" + n
-
-
-def read_csv(ds):
-    reader = spark.read.option("header", True)
-    path = f"{LANDING}/{ds.src}"
-    if ds.schema is not None:
-        return reader.option("mode", "FAILFAST").schema(ds.schema).csv(path)
-    df = reader.option("inferSchema", True).csv(path)
-    return df.toDF(*[avro_safe(c) for c in df.columns])
-
-
-def load(ds):
-    df = read_csv(ds)
-    if ds.transform:
-        df = ds.transform(df)
+def load(spark, hdfs, ds):
+    src, out = hdfs + ds.src, hdfs + ds.dst
+    print(f"--- {ds.name}: {src} -> {out}")
+    df = (
+        spark.read.option("header", True)
+        .option("mode", "FAILFAST")
+        .schema(ds.schema)
+        .csv(src)
+    )
+    df = ds.transform(df)
     expected = df.count()
-    out = HDFS + ds.dst
-    print(f"--- {ds.name}: {LANDING}/{ds.src} -> {out}")
     df.printSchema()
     (
         df.coalesce(1)
@@ -178,20 +196,27 @@ def load(ds):
     return expected
 
 
-results = {}
-for ds in DATASETS:
-    if ONLY and not any(ds.name.startswith(p) for p in ONLY):
-        continue
-    try:
-        results[ds.name] = f"OK ({load(ds)} rows)"
-    except Exception as e:
-        results[ds.name] = f"FAILED: {str(e).splitlines()[0][:200]}"
+def main():
+    hdfs = required_env("HDFS_URL")
+    datasets = orders_datasets() + weather_datasets() + holidays_datasets()
+    if not datasets:
+        raise SystemExit("nothing to load: set ORDERS_FILES and/or WEATHER_FILE")
 
-print("\n===== SUMMARY =====")
-for name, status in results.items():
-    print(f"{name:45s} {status}")
+    spark = SparkSession.builder.appName("initial-load").getOrCreate()
+    results = {}
+    for ds in datasets:
+        try:
+            results[ds.name] = f"OK ({load(spark, hdfs, ds)} rows)"
+        except Exception as e:
+            results[ds.name] = f"FAILED: {str(e).splitlines()[0][:200]}"
 
-spark.stop()
-raise SystemExit(
-    0 if results and all(s.startswith("OK") for s in results.values()) else 1
-)
+    print("\n===== SUMMARY =====")
+    for name, status in results.items():
+        print(f"{name:45s} {status}")
+
+    spark.stop()
+    raise SystemExit(0 if all(s.startswith("OK") for s in results.values()) else 1)
+
+
+if __name__ == "__main__":
+    main()
