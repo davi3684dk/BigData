@@ -1,4 +1,5 @@
 #!/bin/bash
+# Mirrors historical/<folder>/*.csv to /landing/<folder>/ on HDFS.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -7,34 +8,33 @@ POD=hdfs-cli
 CONTAINER=hadoop
 shopt -s nullglob
 
-hdfs_exec() { kubectl exec -n "$NS" -c "$CONTAINER" "$POD" -- "$@"; }
-
-put_file() {   # put_file <local file> <hdfs dir>
-    local f="$1" dir="$2"
-    echo "Uploading $f -> $dir/$(basename "$f")"
-    kubectl exec -i -n "$NS" -c "$CONTAINER" "$POD" -- \
-        hdfs dfs -put -f - "$dir/$(basename "$f")" < "$f"
+hdfs_exec() {
+    echo "Executing command"
+    kubectl exec -n "$NS" -c "$CONTAINER" "$POD" -- "$@"
 }
 
-orders=(historical/restaurant-*-orders.csv)
-weather=()
-for f in historical/*.csv; do
-    [[ "$f" == historical/restaurant-*-orders.csv ]] || weather+=("$f")
-done
+put_file() {
+    echo "Uploading $1 -> $2"
+    kubectl exec -i -n "$NS" -c "$CONTAINER" "$POD" -- hdfs dfs -put -f - "$2" < "$1"
+}
 
-if [[ ${#orders[@]} -eq 0 || ${#weather[@]} -eq 0 ]]; then
-    echo "Expected order files and a weather file in historical/ (found ${#orders[@]} orders, ${#weather[@]} weather)" >&2
+stray=(historical/*.csv)
+if [[ ${#stray[@]} -gt 0 ]]; then
+    echo "Move these into a subfolder of historical/ (orders, weather, holidays): ${stray[*]}" >&2
     exit 1
 fi
 
-echo "Creating HDFS folders"
-hdfs_exec hdfs dfs -mkdir -p /landing/orders /landing/weather
+files=(historical/*/*.csv)
+if [[ ${#files[@]} -eq 0 ]]; then
+    echo "No CSV files found in historical/<folder>/" >&2
+    exit 1
+fi
 
-echo "Starting orders upload"
-for f in "${orders[@]}"; do put_file "$f" /landing/orders; done
-
-echo "Starting weather upload"
-for f in "${weather[@]}"; do put_file "$f" /landing/weather; done
+for f in "${files[@]}"; do
+    dst="/landing/${f#historical/}"
+    hdfs_exec hdfs dfs -mkdir -p "$(dirname "$dst")"
+    put_file "$f" "$dst"
+done
 
 echo "Done. Contents of /landing:"
 hdfs_exec hdfs dfs -ls -R -h /landing
