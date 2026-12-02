@@ -2,16 +2,16 @@ import json
 import logging
 import os
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import psycopg
 from fastavro import schemaless_reader
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from kafka import KafkaConsumer
 from kafka.errors import KafkaError
 from psycopg.rows import dict_row
@@ -23,8 +23,16 @@ forecast_topic = os.getenv("WEATHER_FORECAST_TOPIC", "weather-predictions-london
 predictions_topic = os.getenv("PREDICTIONS_TOPIC", "predictions")
 latest = {"weather": None, "prediction": None}
 lock = Lock()
+reset_requested = Event()
 forecast_batch = None
 sales = {}
+
+
+def clear_live_state():
+    global forecast_batch
+    latest.update(weather=None, prediction=None)
+    forecast_batch = None
+    sales.clear()
 
 
 def event_time(value):
@@ -34,6 +42,8 @@ def event_time(value):
 def update_live(topic, record):
     global forecast_batch
     with lock:
+        if reset_requested.is_set():
+            return
         if topic == weather_topic:
             if latest["weather"] is None or event_time(record["date"]) >= event_time(latest["weather"]["date"]):
                 latest["weather"] = record
@@ -84,6 +94,17 @@ def decode(topic, value):
     raise ValueError("Expected a Schema Registry framed Avro record")
 
 
+def seek_to_latest(consumer):
+    partitions = consumer.assignment()
+    if not partitions:
+        return False
+    with lock:
+        consumer.seek_to_end(*partitions)
+        clear_live_state()
+        reset_requested.clear()
+    return True
+
+
 def listen():
     while True:
         consumer = None
@@ -91,17 +112,32 @@ def listen():
             consumer = KafkaConsumer(
                 weather_topic, forecast_topic, predictions_topic,
                 bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092").split(","),
-                group_id=None, enable_auto_commit=False, auto_offset_reset="earliest",
+                group_id="portal-backend", enable_auto_commit=False, auto_offset_reset="earliest",
             )
-            for message in consumer:
-                if message.value is None:
+            while True:
+                if reset_requested.is_set():
+                    if not seek_to_latest(consumer):
+                        consumer.poll(timeout_ms=1000)
+                        continue
                     continue
-                try:
-                    record = decode(message.topic, message.value)
-                    update_live(message.topic, record)
-                except (ValueError, KeyError, IndexError, EOFError, FileNotFoundError) as error:
-                    app.logger.warning("Skipping %s partition %s offset %s: %s",
-                                       message.topic, message.partition, message.offset, error)
+
+                messages = consumer.poll(timeout_ms=1000)
+                if reset_requested.is_set():
+                    continue
+                for partition_messages in messages.values():
+                    for message in partition_messages:
+                        if reset_requested.is_set():
+                            break
+                        if message.value is None:
+                            continue
+                        try:
+                            record = decode(message.topic, message.value)
+                            update_live(message.topic, record)
+                        except (ValueError, KeyError, IndexError, EOFError, FileNotFoundError) as error:
+                            app.logger.warning("Skipping %s partition %s offset %s: %s",
+                                               message.topic, message.partition, message.offset, error)
+                    if reset_requested.is_set():
+                        break
         except (KafkaError, OSError):
             app.logger.exception("Stream unavailable, retrying in five seconds")
         finally:
@@ -125,10 +161,129 @@ def live():
     with lock:
         days = forecast_batch[1] if forecast_batch else {}
         predictions = [rows[day] for rows in sales.values() for day in days if day in rows]
-        return jsonify(**latest, outlook={
+        return jsonify(**latest, restaurant_ids=sorted(sales, key=str), outlook={
             "issued_at": forecast_batch[0].isoformat() if forecast_batch else None,
             "days": days, "predictions": predictions,
         })
+
+
+@app.post("/api/live/reset")
+def reset_live():
+    with lock:
+        clear_live_state()
+        reset_requested.set()
+    return jsonify(status="reset")
+
+
+@app.get("/api/history")
+def history_range():
+    latest_value = request.args.get("latest")
+    restaurant_id = request.args.get("restaurant_id") or None
+    restaurant_filter = ""
+    restaurant_params = {}
+    if restaurant_id is not None:
+        restaurant_filter = "\nAND restaurant_id::text = %(restaurant_id)s"
+        restaurant_params["restaurant_id"] = restaurant_id
+    latest_days = None
+    if latest_value is not None:
+        if latest_value not in {"7", "14", "30", "90"} or "from" in request.args or "to" in request.args:
+            return {"error": "latest must be 7, 14, 30, or 90 without a custom date range"}, 400
+        latest_days = int(latest_value)
+        start_key = end_key = None
+    else:
+        try:
+            start = date.fromisoformat(request.args.get("from", ""))
+            end = date.fromisoformat(request.args.get("to", ""))
+            if start.isoformat() != request.args["from"] or end.isoformat() != request.args["to"]:
+                raise ValueError
+            if start > end:
+                raise ValueError
+        except (KeyError, ValueError):
+            return {"error": "Provide a valid date range using from and to in YYYY-MM-DD format"}, 400
+        start_key = start.isoformat()
+        end_key = end.isoformat()
+
+    available_from = available_to = None
+    try:
+        with psycopg.connect(os.getenv("DATABASE_URL", ""), connect_timeout=3,
+                             row_factory=dict_row) as conn:
+            bounds = conn.execute("""
+                SELECT min(day) AS available_from, max(day) AS available_to
+                FROM (
+                    SELECT CASE
+                               WHEN prediction_date::text ~ '^[0-9]{8}$'
+                                   THEN to_char(to_date(prediction_date::text, 'YYYYMMDD'), 'YYYY-MM-DD')
+                               ELSE left(prediction_date::text, 10)
+                           END AS day
+                    FROM predictions_vs_actual
+                    WHERE actual_orders IS NOT NULL
+            """ + restaurant_filter + """
+                ) AS available_days
+            """, restaurant_params).fetchone()
+            available_from = bounds["available_from"]
+            available_to = bounds["available_to"]
+            if latest_days is not None and available_to is not None:
+                end = date.fromisoformat(available_to)
+                start = max(
+                    date.fromisoformat(available_from),
+                    end - timedelta(days=latest_days - 1),
+                )
+                start_key, end_key = start.isoformat(), end.isoformat()
+
+            rows = conn.execute("""
+                WITH normalized AS (
+                    SELECT restaurant_id,
+                           CASE
+                               WHEN prediction_date::text ~ '^[0-9]{8}$'
+                                   THEN to_char(to_date(prediction_date::text, 'YYYYMMDD'), 'YYYY-MM-DD')
+                               ELSE left(prediction_date::text, 10)
+                           END AS day,
+                           predicted_at, predicted_orders, predicted_revenue,
+                           actual_orders, actual_revenue
+                    FROM predictions_vs_actual
+                    WHERE actual_orders IS NOT NULL
+            """ + restaurant_filter + """
+                ), latest AS (
+                    SELECT DISTINCT ON (restaurant_id, day)
+                           restaurant_id, day, predicted_orders, predicted_revenue,
+                           actual_orders, actual_revenue
+                    FROM normalized
+                    WHERE day BETWEEN %(start)s AND %(end)s
+                    ORDER BY restaurant_id, day, predicted_at DESC NULLS LAST,
+                             predicted_orders DESC NULLS LAST,
+                             predicted_revenue DESC NULLS LAST
+                ), daily AS (
+                    SELECT day,
+                           sum(predicted_orders)::bigint AS predicted_orders,
+                           sum(predicted_revenue)::double precision AS predicted_revenue,
+                           sum(actual_orders)::bigint AS actual_orders,
+                           sum(actual_revenue)::double precision AS actual_revenue
+                    FROM latest
+                    GROUP BY day
+                )
+                SELECT daily.day AS date,
+                       daily.predicted_orders, daily.predicted_revenue,
+                       daily.actual_orders, daily.actual_revenue,
+                       weather.cloud_cover, weather.sunshine,
+                       weather.mean_temp, weather.precipitation
+                FROM daily
+                LEFT JOIN weather
+                  ON weather.date::text = daily.day
+                  OR weather.date::text = replace(daily.day, '-', '')
+                ORDER BY daily.day
+            """, {
+                "start": start_key,
+                "end": end_key,
+                **restaurant_params,
+            }).fetchall() if start_key else []
+    except psycopg.Error:
+        app.logger.exception("History range query failed")
+        return {"error": "Historical data unavailable"}, 503
+
+    return {
+        "from": start_key, "to": end_key,
+        "available_from": available_from, "available_to": available_to, "days": rows,
+    }
 
 
 @app.get("/api/history/<day>")
@@ -140,38 +295,36 @@ def history(day):
         return {"error": "Use a date in YYYY-MM-DD format"}, 400
 
     try:
+        restaurant_id = request.args.get("restaurant_id") or None
+        restaurant_filter = ""
+        params = {"day": day, "compact_day": day.replace("-", "")}
+        if restaurant_id is not None:
+            restaurant_filter = "\nAND restaurant_id::text = %(restaurant_id)s"
+            params["restaurant_id"] = restaurant_id
         with psycopg.connect(os.getenv("DATABASE_URL", ""), connect_timeout=3,
                              row_factory=dict_row) as conn:
-            # Raw order dates use DD/MM/YYYY. Typed timestamps and ISO dates also parse.
-            conn.execute("SET LOCAL DateStyle TO 'ISO, DMY'")
             weather = conn.execute(
                 """SELECT date, cloud_cover, sunshine, global_radiation, max_temp,
                           mean_temp, min_temp, precipitation, pressure, snow_depth
-                   FROM weather WHERE date = %s""", (int(day.replace("-", "")),)
+                   FROM weather WHERE date::text IN (%s, %s)""",
+                (day, day.replace("-", ""))
             ).fetchone()
             rows = conn.execute("""
-                WITH actual AS (
-                    SELECT '1' AS restaurant_id, count(DISTINCT order_number) AS actual_orders
-                    FROM "restaurant-1" WHERE order_date::timestamp::date = %(day)s::date
-                    HAVING count(*) > 0
-                    UNION ALL
-                    SELECT '2', count(DISTINCT order_number)
-                    FROM "restaurant-2" WHERE order_date::timestamp::date = %(day)s::date
-                    HAVING count(*) > 0
-                ), forecast AS (
-                    SELECT DISTINCT ON (restaurant_id) restaurant_id::text AS id,
-                           predicted_orders, predicted_revenue, model_version
-                    FROM prediction
-                    WHERE date >= %(day)s::date AND date < %(day)s::date + 1
-                    ORDER BY restaurant_id, date DESC, model_version DESC NULLS LAST,
-                             predicted_orders DESC NULLS LAST, predicted_revenue DESC NULLS LAST
-                )
-                SELECT coalesce(actual.restaurant_id, forecast.id) AS restaurant_id,
-                       actual_orders, predicted_orders, predicted_revenue, model_version,
-                       actual_orders - predicted_orders AS difference, NULL AS issued_at
-                FROM actual FULL JOIN forecast ON actual.restaurant_id = forecast.id
+                SELECT restaurant_id,
+                       predicted_at,
+                       predicted_orders,
+                       predicted_revenue,
+                       actual_orders,
+                       actual_revenue,
+                       order_diff AS difference,
+                       revenue_diff,
+                       predicted_at AS issued_at
+                FROM predictions_vs_actual
+                WHERE (left(prediction_date::text, 10) = %(day)s
+                       OR prediction_date::text = %(compact_day)s)
+            """ + restaurant_filter + """
                 ORDER BY restaurant_id
-            """, {"day": day}).fetchall()
+            """, params).fetchall()
     except psycopg.Error:
         app.logger.exception("History query failed")
         return {"error": "Historical data unavailable"}, 503

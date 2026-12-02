@@ -16,8 +16,8 @@ spec:
         fsGroup: 1001
       containers:
         - name: portal-backend
-          image: docker.io/bitnamilegacy/spark:3.5.2-debian-12-r1
-          imagePullPolicy: Never
+          image: docker.io/library/python:3.12-slim
+          imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-c"]
           args:
             - >-
@@ -113,6 +113,8 @@ spec:
                 path: static/components/live-overview.js
               - key: weekly-outlook.js
                 path: static/components/weekly-outlook.js
+              - key: weather-icon.js
+                path: static/components/weather-icon.js
               - key: vue-LICENSE.txt
                 path: static/vendor/vue-LICENSE.txt
               - key: vue.esm-browser.prod.js

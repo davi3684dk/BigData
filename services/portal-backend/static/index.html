@@ -3,17 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Order dashboard | Restaurant portal</title>
+  <title>Takeaway planner | Restaurant portal</title>
   <link rel="stylesheet" href="/static/dashboard.css">
   <script type="module" src="/static/dashboard.js"></script>
 </head>
 <body>
   <header><div class="wrap brand"><span class="mark" aria-hidden="true">&#9776;</span>Restaurant portal</div></header>
-  <main class="wrap" id="dashboard">
-    <h1>Order dashboard</h1>
-    <live-overview :live="live" :failed="failed" :checked="checked"></live-overview>
-    <weekly-outlook :live="live"></weekly-outlook>
-    <daily-history></daily-history>
+  <main class="planner" id="dashboard">
+    <h1 class="visually-hidden">Takeaway planner</h1>
+    <div class="dashboard-controls">
+      <div v-if="restaurants.length" class="restaurant-filter">
+        <label for="restaurant-select">Restaurant
+          <select id="restaurant-select" v-model="selectedRestaurantId">
+            <option value="">All restaurants</option>
+            <option v-for="id in restaurants" :key="id" :value="id">Restaurant {{ id }}</option>
+          </select>
+        </label>
+      </div>
+      <button type="button" :disabled="resetting" @click="resetLive">
+        {{ resetting ? "Clearing..." : "Clear live data" }}
+      </button>
+      <p v-if="resetMessage" class="reset-status" role="status">{{ resetMessage }}</p>
+    </div>
+    <live-overview :live="live" :failed="failed" :checked="checked" :now="now"
+                   :selected-restaurant-id="selectedRestaurantId"></live-overview>
+    <weekly-outlook :live="live" :now="now"
+                    :selected-restaurant-id="selectedRestaurantId"></weekly-outlook>
+    <daily-history :live="live" :now="now"
+                   :selected-restaurant-id="selectedRestaurantId"></daily-history>
   </main>
 </body>
 </html>

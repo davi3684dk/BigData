@@ -11,19 +11,15 @@ try {
         throw "Create Secret portal-postgresql-credentials in namespace $namespace before deploying; see README.md"
     }
 
-    $configMap = kubectl create configmap portal-backend-files `
+    # Keep kubectl output in a native pipeline so PowerShell cannot corrupt UTF-8.
+    kubectl create configmap portal-backend-files `
         --from-file=app.py `
         --from-file=requirements.txt `
         --from-file=static `
         --from-file=static/components `
         --from-file=static/vendor `
         -n $namespace `
-        --dry-run=client -o yaml
-    if ($LASTEXITCODE -ne 0) {
-        throw "ConfigMap generation failed ($LASTEXITCODE)"
-    }
-
-    $configMap | kubectl apply -n $namespace -f -
+        --dry-run=client -o yaml | kubectl apply -n $namespace -f -
     if ($LASTEXITCODE -ne 0) {
         throw "ConfigMap apply failed ($LASTEXITCODE)"
     }
