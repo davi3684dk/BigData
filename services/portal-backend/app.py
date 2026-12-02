@@ -11,7 +11,7 @@ from urllib.request import urlopen
 
 import psycopg
 from fastavro import schemaless_reader
-from flask import Flask, jsonify, request
+from flask import Flask, abort, jsonify, redirect, request
 from kafka import KafkaConsumer
 from kafka.errors import KafkaError
 from psycopg.rows import dict_row
@@ -22,6 +22,7 @@ weather_topic = os.getenv("WEATHER_TOPIC", "weather-london")
 forecast_topic = os.getenv("WEATHER_FORECAST_TOPIC", "weather-predictions-london")
 predictions_topic = os.getenv("PREDICTIONS_TOPIC", "predictions")
 latest = {"weather": None, "prediction": None}
+latest_kafka_message = None
 lock = Lock()
 reset_requested = Event()
 forecast_batch = None
@@ -29,8 +30,9 @@ sales = {}
 
 
 def clear_live_state():
-    global forecast_batch
+    global forecast_batch, latest_kafka_message
     latest.update(weather=None, prediction=None)
+    latest_kafka_message = None
     forecast_batch = None
     sales.clear()
 
@@ -39,8 +41,8 @@ def event_time(value):
     return datetime.strptime(value, "%d/%m/%Y %H:%M")
 
 
-def update_live(topic, record):
-    global forecast_batch
+def update_live(topic, record, message_metadata=None):
+    global forecast_batch, latest_kafka_message
     with lock:
         if reset_requested.is_set():
             return
@@ -65,6 +67,12 @@ def update_live(topic, record):
                 by_day[target] = record
             if len(by_day) > 7:
                 del by_day[min(by_day)]
+        if message_metadata is not None:
+            latest_kafka_message = {
+                **message_metadata,
+                "topic": topic,
+                "message": record,
+            }
 
 
 @lru_cache(maxsize=32)
@@ -132,7 +140,11 @@ def listen():
                             continue
                         try:
                             record = decode(message.topic, message.value)
-                            update_live(message.topic, record)
+                            update_live(message.topic, record, {
+                                "partition": message.partition,
+                                "offset": message.offset,
+                                "timestamp": message.timestamp,
+                            })
                         except (ValueError, KeyError, IndexError, EOFError, FileNotFoundError) as error:
                             app.logger.warning("Skipping %s partition %s offset %s: %s",
                                                message.topic, message.partition, message.offset, error)
@@ -148,6 +160,13 @@ def listen():
 
 @app.get("/")
 def dashboard():
+    return redirect("/restaurant/1")
+
+
+@app.get("/restaurant/<int:restaurant_id>")
+def restaurant_dashboard(restaurant_id):
+    if restaurant_id not in {1, 2}:
+        abort(404)
     return app.send_static_file("index.html")
 
 
@@ -158,10 +177,25 @@ def health():
 
 @app.get("/api/live")
 def live():
+    restaurant_id = request.args.get("restaurant_id") or None
     with lock:
         days = forecast_batch[1] if forecast_batch else {}
         predictions = [rows[day] for rows in sales.values() for day in days if day in rows]
-        return jsonify(**latest, restaurant_ids=sorted(sales, key=str), outlook={
+        restaurant_ids = sorted(sales, key=str)
+        prediction = latest["prediction"]
+        if restaurant_id is not None:
+            predictions = [
+                row for row in predictions
+                if str(row["restaurant_id"]) == restaurant_id
+            ]
+            restaurant_ids = [
+                value for value in restaurant_ids if str(value) == restaurant_id
+            ]
+            if prediction is not None and str(prediction["restaurant_id"]) != restaurant_id:
+                prediction = None
+        return jsonify(weather=latest["weather"], prediction=prediction,
+                       latest_message=latest_kafka_message,
+                       restaurant_ids=restaurant_ids, outlook={
             "issued_at": forecast_batch[0].isoformat() if forecast_batch else None,
             "days": days, "predictions": predictions,
         })

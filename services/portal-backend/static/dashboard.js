@@ -14,11 +14,25 @@ createApp({
     clearInterval(this.ageTimer);
   },
   setup() {
-    const selectedRestaurantId = ref("");
+    const selectedRestaurantId = ref(
+      window.location.pathname.match(/^\/restaurant\/([12])\/?$/)?.[1] ?? "1",
+    );
     const resetting = ref(false);
     const resetMessage = ref("");
-    const { data: live, failed, checked, retry } = usePolling(() => "/api/live", 10000, {
-      stopWhen: snapshot => snapshot.enabled === false,
+    const { data: live, failed, checked, retry } = usePolling(
+      () => `/api/live?restaurant_id=${encodeURIComponent(selectedRestaurantId.value)}`,
+      10000,
+      {
+        stopWhen: snapshot => snapshot.enabled === false,
+      },
+    );
+    const latestMessageJson = computed(() => {
+      const message = live.value?.latest_message?.message;
+      return message ? JSON.stringify(message, null, 2) : "";
+    });
+    const latestMessageTimestamp = computed(() => {
+      const timestamp = live.value?.latest_message?.timestamp;
+      return timestamp == null ? "" : new Date(timestamp).toLocaleString();
     });
     async function resetLive() {
       if (!window.confirm("Clear live data and wait for new Kafka events? Historical data will not be deleted.")) return;
@@ -27,7 +41,7 @@ createApp({
       try {
         const response = await fetch("/api/live/reset", { method: "POST" });
         if (!response.ok) throw new Error(`Reset failed (${response.status})`);
-        resetMessage.value = "Live snapshot cleared. New stream messages will appear automatically.";
+        resetMessage.value = "Live snapshot and latest Kafka message cleared. New stream messages will appear automatically.";
         retry();
       } catch (error) {
         resetMessage.value = `Could not clear live data: ${error.message}`;
@@ -35,14 +49,9 @@ createApp({
         resetting.value = false;
       }
     }
-    const restaurants = computed(() => {
-      const ids = live.value?.restaurant_ids
-        ?? (live.value?.outlook?.predictions ?? []).map(row => row.restaurant_id);
-      return [...new Set(ids.filter(id => id != null && id !== "").map(String))]
-        .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-    });
     return {
-      live, failed, checked, restaurants, selectedRestaurantId,
+      live, failed, checked, selectedRestaurantId,
+      latestMessageJson, latestMessageTimestamp,
       resetting, resetMessage, resetLive,
     };
   },

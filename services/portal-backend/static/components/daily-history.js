@@ -89,6 +89,49 @@ export default {
   },
   computed: {
     rows() { return this.history?.days ?? []; },
+    trendChart() {
+      if (!this.rows.length) return null;
+      const bounds = { left: 60, right: 784, top: 16, bottom: 208 };
+      const maximum = this.rows.reduce((value, row) => Math.max(
+        value, row.predicted_orders ?? 0, row.actual_orders ?? 0,
+      ), 0);
+      const maxOrders = Math.max(4, Math.ceil(maximum / 4) * 4);
+      const xFor = index => this.rows.length === 1
+        ? (bounds.left + bounds.right) / 2
+        : bounds.left + index * (bounds.right - bounds.left) / (this.rows.length - 1);
+      const yFor = value => bounds.bottom - value / maxOrders * (bounds.bottom - bounds.top);
+      const series = [
+        { field: "predicted_orders", label: "Predicted", className: "trend-predicted" },
+        { field: "actual_orders", label: "Actual", className: "trend-actual" },
+      ].map(item => {
+        let drawing = false;
+        let path = "";
+        const points = [];
+        this.rows.forEach((row, index) => {
+          const value = row[item.field];
+          if (!Number.isFinite(value)) {
+            drawing = false;
+            return;
+          }
+          const point = { x: xFor(index), y: yFor(value), value, date: row.date };
+          path += `${drawing ? "L" : "M"}${point.x.toFixed(2)},${point.y.toFixed(2)} `;
+          drawing = true;
+          points.push(point);
+        });
+        return { ...item, path, points };
+      });
+      const lastIndex = this.rows.length - 1;
+      const xTicks = [...new Set([0, Math.floor(lastIndex / 2), lastIndex])].map(index => ({
+        x: xFor(index),
+        label: this.formatDate(this.rows[index].date),
+        anchor: lastIndex === 0 ? "middle" : index === 0 ? "start" : index === lastIndex ? "end" : "middle",
+      }));
+      const yTicks = Array.from({ length: 5 }, (_, index) => ({
+        value: maxOrders * (4 - index) / 4,
+        y: bounds.top + index * (bounds.bottom - bounds.top) / 4,
+      }));
+      return { ...bounds, series, xTicks, yTicks };
+    },
     availableTo() { return this.history?.available_to ?? ""; },
     rangeAnchor() { return this.forecastTarget || this.availableTo; },
     maxDate() { return this.rangeAnchor || undefined; },
@@ -134,7 +177,7 @@ export default {
     status() {
       if (this.failed) return "Could not load past forecasts for this date range.";
       if (!this.from || !this.to) return "Choose a from and to date.";
-      if (!this.history) return "Loading past forecasts…";
+      if (!this.history) return "Loading past forecasts...";
       if (!this.rows.length) return "No completed forecasts in this range.";
       return "";
     },
@@ -151,7 +194,7 @@ export default {
     },
     signed(value) {
       if (value == null) return "—";
-      return value > 0 ? "+" + units(value) : value < 0 ? "−" + units(Math.abs(value)) : "0";
+      return value > 0 ? "+" + units(value) : value < 0 ? "-" + units(Math.abs(value)) : "0";
     },
     errorPercent(row) {
       const difference = this.difference(row);
@@ -192,12 +235,43 @@ export default {
         </div>
       </div>
       <p v-if="rangeDescription" class="range-note" role="status">{{ rangeDescription }}</p>
-      <p class="help">
-        <strong>Difference</strong> = actual − predicted.
-        <strong>+12</strong> means 12 more orders than predicted;
-        <strong>−12</strong> means 12 fewer. Predictions are the forecast made before service.
-      </p>
       <p v-if="summary" class="summary" aria-live="polite">{{ summary }}</p>
+      <figure v-if="trendChart" class="order-trend">
+        <figcaption>Predicted and actual orders</figcaption>
+        <div class="trend-legend" aria-label="Chart legend">
+          <span><i class="trend-swatch predicted" aria-hidden="true"></i>Predicted</span>
+          <span><i class="trend-swatch actual" aria-hidden="true"></i>Actual</span>
+        </div>
+        <div class="trend-chart-scroll">
+          <svg class="trend-chart" viewBox="0 0 800 250" role="img"
+               aria-label="Predicted and actual order counts by date">
+            <title>Predicted and actual order counts by date</title>
+            <text x="8" y="14" class="trend-axis">Orders</text>
+            <g>
+              <line v-for="tick in trendChart.yTicks" :key="tick.value"
+                    class="trend-grid" :x1="trendChart.left" :x2="trendChart.right"
+                    :y1="tick.y" :y2="tick.y"></line>
+              <text v-for="tick in trendChart.yTicks" :key="'label-' + tick.value"
+                    class="trend-axis" :x="trendChart.left - 10" :y="tick.y + 4"
+                    text-anchor="end">{{ units(tick.value) }}</text>
+              <text v-for="tick in trendChart.xTicks" :key="tick.label"
+                    class="trend-axis" :x="tick.x" y="238" :text-anchor="tick.anchor">
+                {{ tick.label }}
+              </text>
+            </g>
+            <g v-for="series in trendChart.series" :key="series.field">
+              <path v-if="series.points.length > 1" class="trend-line"
+                    :class="series.className" :d="series.path"></path>
+              <circle v-for="point in series.points"
+                      :key="series.field + '-' + point.date"
+                      class="trend-point" :class="series.className"
+                      :cx="point.x" :cy="point.y" r="3.5">
+                <title>{{ formatDate(point.date) }}: {{ series.label }} {{ units(point.value) }} orders</title>
+              </circle>
+            </g>
+          </svg>
+        </div>
+      </figure>
       <div class="table-wrap">
         <table v-if="rows.length" aria-label="Past forecasts and actual orders">
           <thead>

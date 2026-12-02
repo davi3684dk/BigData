@@ -52,13 +52,17 @@ finally {
     Remove-Variable dbUsername, dbPassword, plainPassword -ErrorAction SilentlyContinue
 }
 ```
+
+Open `/restaurant/1` or `/restaurant/2` to view each restaurant separately.
+The base URL `/` redirects to `/restaurant/1`.
+
 ## Endpoints
 
 | Request | Response |
 | --- | --- |
 | `GET /health` | HTTP process status |
-| `GET /api/live` | Latest weather observation, last received prediction, available restaurant IDs, and a live outlook containing the forecast issue, target days and matching restaurant predictions. The dashboard shows relative ages based on forecast issue and prediction generation timestamps. |
-| `POST /api/live/reset` | Clears the portal's in-memory live data and moves its Kafka consumer to the current end of each topic. New messages repopulate the live dashboard; database history and Kafka data are not deleted. |
+| `GET /api/live` | Latest weather observation, last received prediction, available restaurant IDs, the most recently consumed decoded Kafka message and its topic metadata, and a live outlook containing the forecast issue, target days and matching restaurant predictions. Add `restaurant_id` to scope live predictions to one restaurant. The dashboard shows relative ages based on forecast issue and prediction generation timestamps. |
+| `POST /api/live/reset` | Clears the portal's in-memory live data and latest-message debug snapshot, then moves its Kafka consumer to the current end of each topic. New messages repopulate the live dashboard; database history and Kafka data are not deleted. |
 | `GET /api/history?latest=14` | Latest 14 completed forecast days, used to initialize the dashboard history filters. `latest` also accepts 7, 30 or 90. Add `restaurant_id` to scope results to one restaurant. |
 | `GET /api/history?from=YYYY-MM-DD&to=YYYY-MM-DD` | Daily actuals, predictions and weather for the requested range. Keeps the latest prediction for each restaurant and date. Add `restaurant_id` to scope results to one restaurant. |
 | `GET /api/history/YYYY-MM-DD` | Weather observations and comparisons for one date. Add `restaurant_id` to return one restaurant. |
@@ -70,15 +74,19 @@ compatibility.
 
 Daily measurements come from `weather`. Date matching supports both ISO dates
 and YYYYMMDD integer representations.
-The dashboard combines live forecasts and restaurant predictions into a
-seven-day planner, and uses the range endpoint for its past-forecast filters
-and accuracy summary. It defaults to all restaurants; selecting a restaurant
-filters the live outlook and historical comparisons to that restaurant.
+Each restaurant URL combines that restaurant's live predictions with shared
+weather data in a seven-day planner, and uses the range endpoint for its
+past-forecast filters and accuracy summary. Past forecasts includes a chart
+comparing predicted and actual daily orders over the selected date range. The
+page links navigate between the two restaurant URLs; neither page combines
+the restaurants' predictions.
 
 Use **Clear live data** on the dashboard to ignore messages already present in
 Kafka and wait for new ones. This does not start or rewind the stream producer:
 publish a new weather forecast to trigger fresh Spark predictions. The button
-does not delete historical records or clear the database.
+does not delete historical records or clear the database. Expand **Latest Kafka
+message** on the dashboard to inspect the most recently consumed, successfully
+decoded message, its topic, partition, offset, and Kafka timestamp.
 
 ## Kafka settings
 
