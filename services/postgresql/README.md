@@ -1,4 +1,4 @@
-# Sqoop
+# PostgreSQL
 
 ## Deploy a PostgreSQL database using Helm Chart:
 ```
@@ -15,8 +15,3 @@ helm install postgresql oci://registry-1.docker.io/bitnamicharts/postgresql \
 
 Login to PostgreSQL using 
 ```PGPASSWORD=pwd1234 psql -U root -d bigdata```
-
-## Deploy the Sqoop manifest using
-```kubectl apply -f sqoop.yaml```
-
-Sqoop will know about the HDFS and is connected to the namenode. 
