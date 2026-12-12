@@ -19,7 +19,7 @@ try {
         --from-file=static/components `
         --from-file=static/vendor `
         -n $namespace `
-        --dry-run=client -o yaml | kubectl apply -n $namespace -f -
+        --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -n $namespace -f -
     if ($LASTEXITCODE -ne 0) {
         throw "ConfigMap apply failed ($LASTEXITCODE)"
     }

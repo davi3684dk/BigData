@@ -22,11 +22,12 @@ bash deploy.sh
 kubectl port-forward -n bd-gr-06 svc/portal-backend 8080:8080
 ```
 
-The script updates the ConfigMap, applies the Deployment and Service, and
-restarts the pod so it reads the latest files. It defaults to namespace
-`bd-gr-06`; set `NAMESPACE` to deploy alongside PostgreSQL and Kafka in another
-namespace. Kubernetes pulls the Python image when it is not already cached on
-the selected node.
+The script updates the ConfigMap with server-side apply (avoiding the
+client-side last-applied annotation size limit), applies the Deployment and
+Service, and restarts the pod so it reads the latest files. It defaults to
+namespace `bd-gr-06`; set `NAMESPACE` to deploy alongside PostgreSQL and Kafka
+in another namespace. Kubernetes pulls the Python image when it is not already
+cached on the selected node.
 
 The database host and name default to `postgresql` and `bigdata`. The
 username and password are read from Kubernetes Secret
@@ -77,8 +78,12 @@ and YYYYMMDD integer representations.
 Each restaurant URL combines that restaurant's live predictions with shared
 weather data in a seven-day planner, and uses the range endpoint for its
 past-forecast filters and accuracy summary. Past forecasts includes a chart
-comparing predicted and actual daily orders over the selected date range. The
-page links navigate between the two restaurant URLs; neither page combines
+comparing predicted and actual daily orders over the selected date range,
+with weekday labels, weekend highlighting, and a mean-temperature overlay. A
+weather summary compares average actual orders for each condition with the
+overall average, including the number of days in each group. This is an
+observational comparison, not evidence that weather caused the difference.
+The page links navigate between the two restaurant URLs; neither page combines
 the restaurants' predictions.
 
 Use **Clear live data** on the dashboard to ignore messages already present in

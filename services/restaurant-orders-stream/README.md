@@ -16,9 +16,9 @@ kubectl exec restaurant-orders-streaming -- mkdir -p /app
 
 $archive = "services\restaurant-orders-stream\streaming-inputs.zip"
 Compress-Archive -Path `
-    "data\streaming\restaurant-1-orders.csv", `
-    "data\streaming\restaurant-2-orders.csv", `
-    "data\streaming\london_weather.csv" `
+    "data\streaming\orders\restaurant-1-orders.csv", `
+    "data\streaming\orders\restaurant-2-orders.csv", `
+    "data\streaming\weather\london_weather.csv" `
     -DestinationPath $archive -Force
 try {
     kubectl cp "services\restaurant-orders-stream\stream-restaurant-orders.py" `

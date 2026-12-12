@@ -17,7 +17,7 @@ kubectl create configmap portal-backend-files \
   --from-file=static/vendor \
   -n "$NAMESPACE" \
   --dry-run=client -o yaml |
-  kubectl apply -n "$NAMESPACE" -f -
+  kubectl apply --server-side --force-conflicts -n "$NAMESPACE" -f -
 
 kubectl apply -n "$NAMESPACE" -f portal-backend.yaml
 kubectl rollout restart -n "$NAMESPACE" deployment/portal-backend
