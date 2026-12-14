@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import time
+from collections import OrderedDict
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
@@ -27,6 +28,18 @@ lock = Lock()
 reset_requested = Event()
 forecast_batch = None
 sales = {}
+history_cache = OrderedDict()
+history_cache_lock = Lock()
+
+
+@app.get("/static/vendor/echarts.esm.min.js")
+def echarts_module():
+    response = app.send_static_file("vendor/echarts.esm.min.js.gz")
+    response.headers["Content-Type"] = "text/javascript; charset=utf-8"
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def clear_live_state():
@@ -194,7 +207,9 @@ def live():
             if prediction is not None and str(prediction["restaurant_id"]) != restaurant_id:
                 prediction = None
         return jsonify(weather=latest["weather"], prediction=prediction,
-                       latest_message=latest_kafka_message,
+                       latest_message=(
+                           latest_kafka_message if request.args.get("debug") == "1" else None
+                       ),
                        restaurant_ids=restaurant_ids, outlook={
             "issued_at": forecast_batch[0].isoformat() if forecast_batch else None,
             "days": days, "predictions": predictions,
@@ -264,7 +279,7 @@ def history_range():
                 )
                 start_key, end_key = start.isoformat(), end.isoformat()
 
-            rows = conn.execute("""
+            history_query = """
                 WITH normalized AS (
                     SELECT restaurant_id,
                            CASE
@@ -299,20 +314,72 @@ def history_range():
                        daily.predicted_orders, daily.predicted_revenue,
                        daily.actual_orders, daily.actual_revenue,
                        weather.cloud_cover, weather.sunshine,
-                       weather.mean_temp, weather.precipitation
+                       weather.min_temp, weather.mean_temp, weather.max_temp,
+                       weather.precipitation
                 FROM daily
                 LEFT JOIN weather
                   ON weather.date::text = daily.day
                   OR weather.date::text = replace(daily.day, '-', '')
                 ORDER BY daily.day
-            """, {
+            """
+            query_params = {
                 "start": start_key,
                 "end": end_key,
                 **restaurant_params,
-            }).fetchall() if start_key else []
-    except psycopg.Error:
+            }
+            if latest_days is not None and end_key:
+                cache_key = (restaurant_id, latest_days)
+                with history_cache_lock:
+                    cached = history_cache.get(cache_key)
+                    if (cached and cached["from"] == start_key
+                            and cached["to"] == end_key
+                            and cached["available_from"] == available_from):
+                        history_cache.move_to_end(cache_key)
+                        rows = cached["days"]
+                    else:
+                        query_start = start_key
+                        can_extend = False
+                        if cached and cached["available_from"] == available_from:
+                            previous_end = date.fromisoformat(cached["to"])
+                            current_end = date.fromisoformat(end_key)
+                            days_added = (current_end - previous_end).days
+                            if (0 < days_added <= latest_days
+                                    and cached["from"] <= start_key):
+                                query_start = (previous_end + timedelta(days=1)).isoformat()
+                                can_extend = True
+                        rows = [
+                            row for row in cached["days"]
+                            if can_extend and row["date"] >= start_key
+                        ] if can_extend else []
+                        if query_start <= end_key:
+                            new_rows = conn.execute(history_query, {
+                                **query_params,
+                                "start": query_start,
+                            }).fetchall()
+                            rows.extend(new_rows)
+                        history_cache[cache_key] = {
+                            "from": start_key,
+                            "to": end_key,
+                            "available_from": available_from,
+                            "days": rows,
+                        }
+                        history_cache.move_to_end(cache_key)
+                        if len(history_cache) > 32:
+                            history_cache.popitem(last=False)
+            else:
+                rows = conn.execute(history_query, query_params).fetchall() if start_key else []
+    except psycopg.Error as error:
         app.logger.exception("History range query failed")
-        return {"error": "Historical data unavailable"}, 503
+        response = {"error": "Historical data unavailable"}
+        if request.args.get("debug") == "1":
+            detail = getattr(getattr(error, "diag", None), "message_primary", None)
+            response.update(
+                error_type=type(error).__name__,
+                error_detail=(detail or str(error))[:500],
+            )
+            if error.sqlstate:
+                response["sqlstate"] = error.sqlstate
+        return response, 503
 
     return {
         "from": start_key, "to": end_key,
