@@ -31,8 +31,15 @@ def last_before(cutoff, label):
             .drop("rn").withColumn("horizon", F.lit(label)))
 
 
-chosen = last_before(F.col("pdate").cast("timestamp"), "day_ahead").unionByName(
-    last_before(F.date_add("pdate", 1).cast("timestamp"), "same_day"))
+def latest_per_day():
+    w = Window.partitionBy("restaurant_id", "pdate").orderBy(F.col("pts").desc())
+    return (preds.withColumn("rn", F.row_number().over(w)).where("rn = 1")
+            .drop("rn").withColumn("horizon", F.lit("latest")))
+
+chosen = (last_before(F.col("pdate").cast("timestamp"), "day_ahead")
+          .unionByName(last_before(F.date_add("pdate", 1).cast("timestamp"), "same_day"))
+          .unionByName(latest_per_day()))
+
 
 acc = (chosen.select("restaurant_id", F.col("pdate").alias("date"), "horizon", "predicted_orders", "predicted_revenue",
                      "model_version", "predicted_at", F.col("mean_temp").alias("temperature"), "precipitation")
