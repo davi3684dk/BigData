@@ -22,6 +22,16 @@ app = Flask(__name__)
 weather_topic = os.getenv("WEATHER_TOPIC", "weather-london")
 forecast_topic = os.getenv("WEATHER_FORECAST_TOPIC", "weather-predictions-london")
 predictions_topic = os.getenv("PREDICTIONS_TOPIC", "predictions")
+
+
+@app.after_request
+def prevent_static_cache(response):
+    if (
+        ("Cache-Control" not in response.headers)
+        and (request.path.startswith("/static/") or request.path.startswith("/restaurant/"))
+    ):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 latest = {"weather": None, "prediction": None}
 latest_kafka_message = None
 lock = Lock()
@@ -231,8 +241,17 @@ def history_range():
     restaurant_filter = ""
     restaurant_params = {}
     if restaurant_id is not None:
-        restaurant_filter = "\nAND restaurant_id::text = %(restaurant_id)s"
-        restaurant_params["restaurant_id"] = restaurant_id
+        try:
+            numeric_restaurant_id = int(restaurant_id)
+        except ValueError:
+            numeric_restaurant_id = None
+        if (numeric_restaurant_id is not None
+                and str(numeric_restaurant_id) == restaurant_id
+                and -(2**31) <= numeric_restaurant_id < 2**31):
+            restaurant_filter = "\nAND restaurant_id = %(restaurant_id)s"
+            restaurant_params["restaurant_id"] = numeric_restaurant_id
+        else:
+            restaurant_filter = "\nAND FALSE"
     latest_days = None
     if latest_value is not None:
         if latest_value not in {"7", "14", "30", "90"} or "from" in request.args or "to" in request.args:

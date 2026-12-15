@@ -216,9 +216,9 @@ function tooltipFor(rows, params) {
     ["Actual orders", tooltipValue(row.actual_orders)],
     ["Difference (actual - predicted)", tooltipValue(difference)],
     ["Temperature min / mean / max", [
-      tooltipValue(row.min_temp, " °C"),
-      tooltipValue(row.mean_temp, " °C"),
-      tooltipValue(row.max_temp, " °C"),
+      tooltipValue(row.min_temp, " \u00b0C"),
+      tooltipValue(row.mean_temp, " \u00b0C"),
+      tooltipValue(row.max_temp, " \u00b0C"),
     ].join(" / ")],
     ["Precipitation", tooltipValue(row.precipitation, " mm")],
     ["Sunshine", tooltipValue(row.sunshine, " h")],
@@ -288,7 +288,7 @@ export function buildDailyHistoryChartOption(
       return yAxis("orders", index, themeColors, { min: 0, max: maxOrders, splitNumber: 4 });
     }
     if (panel.key === "temperature") {
-      return yAxis("°C", index, themeColors, { min: minTemperature, max: maxTemperature });
+      return yAxis("\u00b0C", index, themeColors, { min: minTemperature, max: maxTemperature });
     }
     if (panel.key === "precipitation") {
       return yAxis("mm", index, themeColors, { min: 0, max: maxPrecipitation });

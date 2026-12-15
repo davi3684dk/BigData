@@ -69,6 +69,7 @@ export default {
     });
     const { data: history, failed, errorMessage, retry } = usePolling(url, 60000, {
       stopWhen: () => !latestRequest.value,
+      timeoutMilliseconds: 30000,
     });
     watch(forecastTarget, target => {
       const days = activePreset.value ?? (latestRequest.value ? 14 : null);

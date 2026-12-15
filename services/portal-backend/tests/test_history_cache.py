@@ -28,6 +28,8 @@ class Database:
         return False
 
     def execute(self, query, params=None):
+        if params is not None:
+            self.state["executed_queries"].append((query, params.copy()))
         if "SELECT min(day) AS available_from" in query:
             return Result([{
                 "available_from": self.state["available_from"],
@@ -52,6 +54,7 @@ class HistoryWindowCacheTests(unittest.TestCase):
             "available_from": "2026-01-01",
             "available_to": "2026-01-14",
             "range_queries": [],
+            "executed_queries": [],
         }
         self.connection = patch(
             "app.psycopg.connect",
@@ -97,6 +100,19 @@ class HistoryWindowCacheTests(unittest.TestCase):
                 ("2025-12-01", "2025-12-02"),
             ],
         )
+
+    def test_restaurant_filter_uses_an_integer_comparison(self):
+        response = self.client.get(
+            "/api/history?from=2025-12-01&to=2025-12-02&restaurant_id=1"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(self.state["executed_queries"]), 2)
+        for query, params in self.state["executed_queries"]:
+            self.assertIn("AND restaurant_id = %(restaurant_id)s", query)
+            self.assertNotIn("restaurant_id::text", query)
+            self.assertIs(type(params["restaurant_id"]), int)
+            self.assertEqual(params["restaurant_id"], 1)
 
     def test_history_database_diagnostics_are_only_returned_in_debug_mode(self):
         self.state["history_error"] = psycopg.errors.UndefinedTable("missing table")

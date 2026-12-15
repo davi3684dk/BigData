@@ -1,7 +1,11 @@
 import { ref, watch } from "./vendor/vue.esm-browser.prod.js";
 
 // A URL change (including a retry) cancels the previous request and its timer.
-export function usePolling(url, interval, { stopWhen = () => false } = {}) {
+export function usePolling(
+  url,
+  interval,
+  { stopWhen = () => false, timeoutMilliseconds = 8000 } = {},
+) {
   const data = ref(null);
   const failed = ref(false);
   const errorMessage = ref("");
@@ -22,7 +26,6 @@ export function usePolling(url, interval, { stopWhen = () => false } = {}) {
     if (!path) return;
 
     async function refresh() {
-      const timeoutMilliseconds = 8000;
       const timeout = AbortSignal.timeout(timeoutMilliseconds);
       let stopped = false;
       try {
