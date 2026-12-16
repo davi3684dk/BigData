@@ -96,7 +96,7 @@ pipeline = Pipeline(
             outputCol="features",
         ),
         GBTRegressor(
-            featuresCol="features", labelCol="orders", maxIter=100, maxDepth=5, seed=42
+            featuresCol="features", labelCol="orders", maxIter=40, maxDepth=3, stepSize=0.02, subsamplingRate=0.8, minInstancesPerNode=20, minInfoGain=0.01, seed=42
         ),
     ]
 )
