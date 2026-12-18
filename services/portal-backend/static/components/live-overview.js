@@ -1,8 +1,11 @@
-import { age, units, weatherDescription } from "../format.js";
+import { units, weatherDescription } from "../format.js";
 import WeatherIcon from "./weather-icon.js";
 
 const dateFormatter = new Intl.DateTimeFormat("en-GB", {
-  weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+  day: "numeric", month: "short", timeZone: "UTC",
+});
+const weekdayFormatter = new Intl.DateTimeFormat("en-GB", {
+  weekday: "long", timeZone: "UTC",
 });
 
 function localDateKey(timestamp) {
@@ -15,12 +18,14 @@ function localDateKey(timestamp) {
 }
 
 function formatForecastDate(value) {
-  return value ? dateFormatter.format(new Date(value + "T00:00:00Z")) : "";
+  if (!value) return "";
+  const date = new Date(value + "T00:00:00Z");
+  return `${weekdayFormatter.format(date)} ${dateFormatter.format(date)}`;
 }
 
 export default {
   components: { WeatherIcon },
-  props: ["live", "failed", "checked", "now", "selectedRestaurantId"],
+  props: ["live", "failed", "now", "selectedRestaurantId"],
   computed: {
     forecastDate() {
       const dates = Object.keys(this.live?.outlook?.days ?? {}).sort();
@@ -40,59 +45,60 @@ export default {
             || String(row.restaurant_id) === this.selectedRestaurantId));
     },
     predictedOrders() {
-      if (!this.predictions.length) return null;
-      return this.predictions.reduce((sum, row) => sum + (row.predicted_orders ?? 0), 0);
-    },
-    latestPrediction() {
-      return this.predictions.reduce((latest, row) => (
-        !latest || row.predicted_at > latest.predicted_at ? row : latest
-      ), null);
-    },
-    updateTimestamp() {
-      return this.latestPrediction?.predicted_at ?? this.live?.outlook?.issued_at;
+      if (!this.predictions.length
+          || this.predictions.some(row => row.predicted_orders == null)) return null;
+      return this.predictions.reduce((sum, row) => sum + row.predicted_orders, 0);
     },
     forecastLabel() {
       return formatForecastDate(this.forecastDate);
     },
+    weatherLine() {
+      if (!this.weather) return "";
+      const precipitation = this.weather.precipitation == null
+        || this.weather.precipitation === ""
+        ? Number.NaN
+        : Number(this.weather.precipitation);
+      const condition = this.weatherSummary.kind === "rain"
+        ? weatherDescription({ ...this.weather, precipitation: 0 }).label
+        : this.weatherSummary.label;
+      const parts = [
+        this.celsius(this.weather.mean_temp),
+        condition.toLowerCase(),
+      ];
+      if (Number.isFinite(precipitation) && precipitation > 0) {
+        parts.push(`${units(precipitation, " mm")} rain`);
+      } else if (precipitation === 0) {
+        parts.push("no rain");
+      }
+      return parts.join(", ");
+    },
   },
   methods: {
-    age,
     units,
-    celsius(value) { return units(value, " \u00B0C"); },
+    celsius(value) { return units(value, "\u00B0C"); },
   },
   template: `
     <section class="today" aria-labelledby="today-title">
       <div class="section-head">
         <div>
-          <h2 id="today-title">Today's forecast</h2>
+          <h2 id="today-title">Today</h2>
           <p v-if="forecastDate" class="muted">{{ forecastLabel }}</p>
-        </div>
-        <div class="update-status">
-          <p v-if="updateTimestamp" class="muted" role="status">
-            Last updated {{ age(updateTimestamp, now) }}
-          </p>
-          <p v-if="failed" class="muted" role="status">Live connection unavailable · retrying</p>
-          <p v-else-if="checked" class="muted">Checked {{ checked }}</p>
         </div>
       </div>
       <div v-if="weather || predictedOrders != null" class="today-content">
-        <div class="today-orders">
-          <p class="big-label">Expected orders</p>
-          <p class="big-number">{{ units(predictedOrders) }}</p>
-        </div>
+        <p class="today-hero">
+          <strong class="big-number">{{ units(predictedOrders) }}</strong>
+          <span>orders expected today</span>
+        </p>
         <div v-if="weather" class="today-weather">
-          <div class="weather-reading">
+          <p class="weather-line">
             <weather-icon :kind="weatherSummary.kind"></weather-icon>
-            <span>{{ celsius(weather.mean_temp) }}</span>
-          </div>
-          <p>{{ weatherSummary.label }}</p>
-          <p v-if="weather.precipitation != null" class="muted">
-            {{ units(weather.precipitation, " mm") }} precipitation
+            <span>{{ weatherLine }}</span>
           </p>
         </div>
         <p v-else class="muted">Weather forecast unavailable.</p>
       </div>
-      <p v-else-if="failed" class="empty">Live forecast unavailable. Retrying…</p>
+      <p v-else-if="failed" class="empty">Live forecast unavailable. Retrying...</p>
       <p v-else class="empty">Waiting for today's forecast.</p>
     </section>`,
 };

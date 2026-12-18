@@ -1,4 +1,4 @@
-import { age, money, units, weatherDescription } from "../format.js";
+import { units, weatherDescription } from "../format.js";
 import WeatherIcon from "./weather-icon.js";
 
 const weekdayFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -6,9 +6,6 @@ const weekdayFormatter = new Intl.DateTimeFormat("en-GB", {
 });
 const shortDateFormatter = new Intl.DateTimeFormat("en-GB", {
   day: "numeric", month: "short", timeZone: "UTC",
-});
-const yearFormatter = new Intl.DateTimeFormat("en-GB", {
-  year: "numeric", timeZone: "UTC",
 });
 
 function utcDate(value) {
@@ -41,14 +38,11 @@ export default {
       ));
       return Object.keys(outlook?.days ?? {}).sort().slice(0, 7).map(date => {
         const dayPredictions = predictions.filter(row => row.date === date);
-        const timestamps = dayPredictions.map(row => row.predicted_at).filter(Boolean).sort();
         return {
           date,
           weather: outlook.days[date],
           weatherSummary: weatherDescription(outlook.days[date]),
           predicted_orders: sumField(dayPredictions, "predicted_orders"),
-          predicted_revenue: sumField(dayPredictions, "predicted_revenue"),
-          predicted_at: timestamps[timestamps.length - 1] ?? null,
         };
       });
     },
@@ -62,73 +56,62 @@ export default {
     totalOrders() {
       return this.days.length === 7 ? sumField(this.days, "predicted_orders") : null;
     },
-    totalRevenue() {
-      return this.days.length === 7 ? sumField(this.days, "predicted_revenue") : null;
-    },
-    dateRange() {
-      if (!this.days.length) return "";
-      const first = utcDate(this.days[0].date);
-      const last = utcDate(this.days[this.days.length - 1].date);
-      return `${weekdayFormatter.format(first)} ${shortDateFormatter.format(first)} - ${weekdayFormatter.format(last)} ${shortDateFormatter.format(last)} ${yearFormatter.format(last)}`;
-    },
-    scoredDays() {
-      return this.days.filter(day => day.predicted_orders != null).length;
-    },
-    busiestOrders() {
-      return this.maxOrders > 0
-        ? this.days.filter(day => day.predicted_orders === this.maxOrders).map(day => day.date)
-        : [];
+    busiestDate() {
+      return this.totalOrders != null && this.maxOrders > 0
+        ? this.days.find(day => day.predicted_orders === this.maxOrders)?.date ?? ""
+        : "";
     },
   },
   methods: {
-    age, money, units,
-    celsius(value) { return units(value, "\u00B0C"); },
+    units,
     weekday(value) { return weekdayFormatter.format(utcDate(value)); },
     shortDate(value) { return shortDateFormatter.format(utcDate(value)); },
+    celsius(value) { return units(value, "\u00B0C"); },
+    precipitation(value) {
+      const amount = Number(value);
+      return Number.isFinite(amount) && amount > 0
+        ? `${units(amount, " mm")} rain`
+        : "";
+    },
     barPercent(value) {
       return this.maxOrders ? Math.max(0, value / this.maxOrders * 100) : 0;
     },
   },
   template: `
     <section class="week-section" aria-labelledby="outlook-title">
-      <div class="section-head">
-        <div>
-          <h2 id="outlook-title">Next 7 days</h2>
-          <p v-if="dateRange" class="muted">{{ dateRange }}</p>
-        </div>
-        <div class="week-totals">
-          <div><span class="muted">Orders</span><strong>{{ units(totalOrders) }}</strong></div>
-          <div><span class="muted">Revenue</span><strong>{{ money(totalRevenue) }}</strong></div>
-        </div>
-      </div>
-      <p v-if="days.length" class="coverage muted">
-        Sales predictions available for {{ scoredDays }} of {{ days.length }} forecast days.
+      <h2 id="outlook-title" class="week-title">
+        <template v-if="totalOrders != null">
+          {{ units(totalOrders) }} orders expected this week
+        </template>
+        <template v-else>Orders expected this week</template>
+      </h2>
+      <p v-if="!days.length" class="empty">Waiting for the seven-day weather forecast.</p>
+      <p v-else-if="totalOrders == null" class="empty">
+        A weekly total is unavailable until all seven daily predictions are ready.
       </p>
-      <p v-else class="empty">Waiting for the seven-day weather forecast.</p>
-      <ol v-if="days.length" class="week-grid" aria-label="Daily weather and order forecasts">
-        <li v-for="day in days" :key="day.date" class="week-day"
-            :class="{ peak: busiestOrders.includes(day.date) }">
-          <div class="day-label">
-            <strong>{{ weekday(day.date) }} {{ shortDate(day.date) }}</strong>
-            <span class="flag" v-if="day.date === todayDate">Today</span>
-            <span class="flag" v-if="busiestOrders.includes(day.date)">Busiest</span>
-          </div>
-          <div class="day-weather">
-            <div class="weather-reading">
-              <weather-icon :kind="day.weatherSummary.kind"></weather-icon>
-              <strong>{{ celsius(day.weather.mean_temp) }}</strong>
+      <div v-else class="week-scroll">
+        <ol class="week-grid" aria-label="Daily order and weather forecasts">
+          <li v-for="day in days" :key="day.date" class="week-day"
+              :class="{ busiest: day.date === busiestDate, today: day.date === todayDate }">
+            <div class="day-label">
+              <span class="day-date">{{ weekday(day.date) }} {{ shortDate(day.date) }}</span>
+              <span class="flag" v-if="day.date === busiestDate">Busiest</span>
             </div>
-            <span>{{ day.weatherSummary.label }}</span>
-          </div>
-          <div class="order-bar" aria-hidden="true">
-            <i :style="{ '--p': barPercent(day.predicted_orders) + '%' }"></i>
-          </div>
-          <strong class="day-orders">{{ units(day.predicted_orders) }}</strong>
-          <strong class="day-revenue">{{ money(day.predicted_revenue) }}</strong>
-          <span v-if="day.predicted_at" class="day-age">
-            Predicted {{ age(day.predicted_at, now) }}
-          </span>
-        </li>
-      </ol>
+            <strong class="day-orders">{{ units(day.predicted_orders) }}</strong>
+            <div class="order-bar" aria-hidden="true">
+              <i :style="{ '--bar-height': barPercent(day.predicted_orders) + '%' }"></i>
+            </div>
+            <div class="day-weather">
+              <div class="weather-reading">
+                <weather-icon :kind="day.weatherSummary.kind"></weather-icon>
+                <span>{{ celsius(day.weather.max_temp) }}</span>
+              </div>
+              <span v-if="precipitation(day.weather.precipitation)" class="rain-note">
+                {{ precipitation(day.weather.precipitation) }}
+              </span>
+            </div>
+          </li>
+        </ol>
+      </div>
     </section>`,
 };

@@ -1,5 +1,6 @@
 import { computed, createApp, ref } from "./vendor/vue.esm-browser.prod.js";
 import { usePolling } from "./polling.js";
+import { age } from "./format.js";
 import LiveOverview from "./components/live-overview.js";
 import WeeklyOutlook from "./components/weekly-outlook.js";
 import DailyHistory from "./components/daily-history.js";
@@ -14,18 +15,27 @@ createApp({
     clearInterval(this.ageTimer);
   },
   setup() {
+    const debug = new URLSearchParams(window.location.search).get("debug") === "1";
     const selectedRestaurantId = ref(
       window.location.pathname.match(/^\/restaurant\/([12])\/?$/)?.[1] ?? "1",
     );
     const resetting = ref(false);
     const resetMessage = ref("");
-    const { data: live, failed, checked, retry } = usePolling(
-      () => `/api/live?restaurant_id=${encodeURIComponent(selectedRestaurantId.value)}`,
+    const { data: live, failed, retry } = usePolling(
+      () => `/api/live?restaurant_id=${encodeURIComponent(selectedRestaurantId.value)}`
+        + (debug ? "&debug=1" : ""),
       10000,
       {
         stopWhen: snapshot => snapshot.enabled === false,
       },
     );
+    const lastUpdated = computed(() => {
+      const timestamps = (live.value?.outlook?.predictions ?? [])
+        .map(row => row.predicted_at)
+        .filter(Boolean)
+        .sort();
+      return timestamps[timestamps.length - 1] ?? live.value?.outlook?.issued_at ?? null;
+    });
     const latestMessageJson = computed(() => {
       const message = live.value?.latest_message?.message;
       return message ? JSON.stringify(message, null, 2) : "";
@@ -50,7 +60,7 @@ createApp({
       }
     }
     return {
-      live, failed, checked, selectedRestaurantId,
+      debug, live, failed, selectedRestaurantId, lastUpdated, age,
       latestMessageJson, latestMessageTimestamp,
       resetting, resetMessage, resetLive,
     };

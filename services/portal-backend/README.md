@@ -68,10 +68,19 @@ The base URL `/` redirects to `/restaurant/1`.
 | `GET /api/history?from=YYYY-MM-DD&to=YYYY-MM-DD` | Daily actuals, predictions and weather for the requested range. Keeps the latest prediction for each restaurant and date. Add `restaurant_id` to scope results to one restaurant. |
 | `GET /api/history/YYYY-MM-DD` | Weather observations and comparisons for one date. Add `restaurant_id` to return one restaurant. |
 
+Append `?debug=1` to a restaurant page URL to show the latest Kafka message and
+history-request diagnostics. Database error details are returned only for
+history API requests that also include `debug=1`.
+
 The comparison reads from the `predictions_vs_actual` view, which provides the
 predicted and actual orders and revenue for each restaurant and prediction
 date. The response exposes `predicted_at` as `issued_at` for dashboard
 compatibility.
+The latest-history endpoint keeps its date window in the portal process: it
+loads the window once, appends newly available days, and drops days that roll
+out of the window. Explicit historical date ranges are queried on demand.
+The dashboard polls the latest window but fetches a selected historical range
+only when that range changes.
 
 Daily measurements come from `weather`. Date matching supports both ISO dates
 and YYYYMMDD integer representations.
@@ -79,10 +88,20 @@ Each restaurant URL combines that restaurant's live predictions with shared
 weather data in a seven-day planner, and uses the range endpoint for its
 past-forecast filters and accuracy summary. Past forecasts includes a chart
 comparing predicted and actual daily orders over the selected date range,
-with weekday labels, weekend highlighting, and a mean-temperature overlay. A
-weather summary compares average actual orders for each condition with the
-overall average, including the number of days in each group. This is an
-observational comparison, not evidence that weather caused the difference.
+with weekday labels and weekend highlighting. Its linked weather panels show
+the min/mean/max temperature, precipitation, sunshine and cloud cover for each
+day. ECharts is vendored locally and served by Flask, so the browser needs no
+external chart-library network access. The minified ESM file is stored gzipped
+to stay within Kubernetes ConfigMap size limits and served as a JavaScript
+module with gzip content encoding. The history API returns orders as
+`predicted_orders` and `actual_orders`, and weather as `min_temp`, `mean_temp`,
+`max_temp`, `precipitation` (mm), `sunshine` (hours), and `cloud_cover`
+(oktas); unavailable weather fields remain empty. Each weather panel can be
+toggled independently above the chart.
+
+The cloud-cover helper and latest-history cache are covered by focused tests.
+Run `npm test` and `python -m unittest discover -s tests -p 'test_*.py'` from
+`services/portal-backend`.
 The page links navigate between the two restaurant URLs; neither page combines
 the restaurants' predictions.
 

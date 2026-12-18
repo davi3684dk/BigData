@@ -1,9 +1,14 @@
 import { ref, watch } from "./vendor/vue.esm-browser.prod.js";
 
 // A URL change (including a retry) cancels the previous request and its timer.
-export function usePolling(url, interval, { stopWhen = () => false } = {}) {
+export function usePolling(
+  url,
+  interval,
+  { stopWhen = () => false, timeoutMilliseconds = 8000 } = {},
+) {
   const data = ref(null);
   const failed = ref(false);
+  const errorMessage = ref("");
   const checked = ref("");
   const attempt = ref(0);
 
@@ -17,30 +22,57 @@ export function usePolling(url, interval, { stopWhen = () => false } = {}) {
     data.value = null;
     checked.value = "";
     failed.value = false;
+    errorMessage.value = "";
     if (!path) return;
 
     async function refresh() {
-      const timeout = AbortSignal.timeout(8000);
+      const timeout = AbortSignal.timeout(timeoutMilliseconds);
+      let stopped = false;
       try {
         const response = await fetch(path, {
           cache: "no-store",
           signal: AbortSignal.any([controller.signal, timeout]),
         });
-        if (!response.ok) throw new Error("Request failed");
+        if (!response.ok) {
+          let body;
+          try {
+            body = await response.json();
+          } catch {
+            body = null;
+          }
+          const diagnostics = [
+            body?.error,
+            body?.error_type,
+            body?.sqlstate ? `SQLSTATE ${body.sqlstate}` : "",
+            body?.error_detail,
+          ].filter(Boolean);
+          throw new Error([
+            `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`,
+            ...diagnostics,
+          ].join(" · "));
+        }
         const snapshot = await response.json();
         if (controller.signal.aborted) return;
         data.value = snapshot;
         checked.value = new Date().toLocaleTimeString("en-GB");
         failed.value = false;
-        if (stopWhen(snapshot)) return;
-      } catch {
+        errorMessage.value = "";
+        stopped = stopWhen(snapshot);
+      } catch (error) {
         if (controller.signal.aborted) return;
         failed.value = true;
+        errorMessage.value = timeout.aborted
+          ? `Request timed out after ${timeoutMilliseconds / 1000} seconds`
+          : error instanceof Error ? error.message : String(error);
+        stopped = stopWhen();
       }
-      timer = setTimeout(refresh, interval);
+      if (!stopped) timer = setTimeout(refresh, interval);
     }
     refresh();
   }, { immediate: true });
 
-  return { data, failed, checked, retry: () => attempt.value++ };
+  return {
+    data, failed, errorMessage, checked,
+    retry: () => attempt.value++,
+  };
 }

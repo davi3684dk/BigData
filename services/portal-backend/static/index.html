@@ -11,24 +11,28 @@
   <div id="dashboard">
     <header>
       <div class="wrap brand">
-        <span class="mark" aria-hidden="true">&#9776;</span>
-        <span>Restaurant {{ selectedRestaurantId }} portal</span>
+        <span class="brand-title">Restaurant {{ selectedRestaurantId }}</span>
         <nav class="restaurant-nav" aria-label="Restaurant portals">
-          <a href="/restaurant/1" :aria-current="selectedRestaurantId === '1' ? 'page' : null">Restaurant 1</a>
-          <a href="/restaurant/2" :aria-current="selectedRestaurantId === '2' ? 'page' : null">Restaurant 2</a>
+          <a :href="'/restaurant/1' + (debug ? '?debug=1' : '')"
+             :aria-current="selectedRestaurantId === '1' ? 'page' : null">Restaurant 1</a>
+          <a :href="'/restaurant/2' + (debug ? '?debug=1' : '')"
+             :aria-current="selectedRestaurantId === '2' ? 'page' : null">Restaurant 2</a>
         </nav>
+        <p class="update-status" role="status" aria-live="polite">
+          <template v-if="lastUpdated">Updated {{ age(lastUpdated, now) }}</template>
+          <template v-else>Waiting for an update</template>
+          <template v-if="failed">; refresh unavailable</template>
+        </p>
       </div>
     </header>
     <main class="planner">
       <h1 class="visually-hidden">Takeaway planner</h1>
-      <div class="dashboard-controls">
+      <details v-if="debug" class="debug-tools">
+        <summary>Developer tools</summary>
         <button type="button" :disabled="resetting" @click="resetLive">
           {{ resetting ? "Clearing..." : "Clear live data" }}
         </button>
         <p v-if="resetMessage" class="reset-status" role="status">{{ resetMessage }}</p>
-      </div>
-      <details class="kafka-debug">
-        <summary>Latest Kafka message</summary>
         <div v-if="live?.latest_message" class="kafka-debug-content">
           <p class="kafka-message-meta">
             Topic <code>{{ live.latest_message.topic }}</code> -
@@ -40,12 +44,13 @@
         </div>
         <p v-else class="kafka-debug-empty">No Kafka message consumed yet.</p>
       </details>
-      <live-overview :live="live" :failed="failed" :checked="checked" :now="now"
+      <live-overview :live="live" :failed="failed" :now="now"
                      :selected-restaurant-id="selectedRestaurantId"></live-overview>
       <weekly-outlook :live="live" :now="now"
                       :selected-restaurant-id="selectedRestaurantId"></weekly-outlook>
       <daily-history :live="live" :now="now"
-                     :selected-restaurant-id="selectedRestaurantId"></daily-history>
+                     :selected-restaurant-id="selectedRestaurantId"
+                     :debug="debug"></daily-history>
     </main>
   </div>
 </body>

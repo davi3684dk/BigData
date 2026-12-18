@@ -109,6 +109,14 @@ spec:
                 path: static/polling.js
               - key: daily-history.js
                 path: static/components/daily-history.js
+              - key: daily-history-chart.js
+                path: static/components/daily-history-chart.js
+              - key: daily-history-chart-options.js
+                path: static/components/daily-history-chart-options.js
+              - key: history-date-slots.js
+                path: static/components/history-date-slots.js
+              - key: cloud-cover.js
+                path: static/components/cloud-cover.js
               - key: live-overview.js
                 path: static/components/live-overview.js
               - key: weekly-outlook.js
@@ -119,6 +127,10 @@ spec:
                 path: static/vendor/vue-LICENSE.txt
               - key: vue.esm-browser.prod.js
                 path: static/vendor/vue.esm-browser.prod.js
+              - key: echarts.esm.min.js.gz
+                path: static/vendor/echarts.esm.min.js.gz
+              - key: echarts-LICENSE.txt
+                path: static/vendor/echarts-LICENSE.txt
         - name: tmp
           emptyDir: {}
         - name: schemas
